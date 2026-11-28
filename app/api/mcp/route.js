@@ -70,7 +70,22 @@ export async function POST(req) {
       if (args.debug === true) sp.set("debug", "1");
       const res = await searchGet(new Request(`http://localhost/api/search?${sp.toString()}`, { method: "GET" }));
       const data = await res.json();
-      return ok(id, { content: [{ type: "text", text: JSON.stringify(data, null, 2) }], isError: !res.ok });
+      const compact = {
+        query: data.query,
+        intent: data.intent,
+        results: (data.results || []).map(r => ({
+          id: r.id,
+          title: r.title,
+          url: r.url,
+          domain: r.domain,
+          is_official: r.is_official,
+          snippet: r.snippet,
+          content: r.content,
+          date_info: r.date_info,
+        })),
+        meta: { took_ms: data.meta?.took_ms, confidence: data.meta?.confidence, freshness_note: data.meta?.freshness_note },
+      };
+      return ok(id, { content: [{ type: "text", text: JSON.stringify(compact) }], isError: !res.ok });
     }
     if (params.name === "verify_claim") {
       const claim = String(args.claim || "").trim();
