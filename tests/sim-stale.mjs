@@ -23,5 +23,5 @@ globalThis.fetch = async (url, init) => {
 const { POST } = await import("../app/api/search/route.js");
 const res = await POST(new Request("http://localhost/api/search", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: "последние новости России #debug", lang: "ru", max_results: 5 }) }));
 const j = await res.json(); const m = j.meta || {};
-console.log("SIM_RESULT " + JSON.stringify({ status: res.status, urls: (j.results || []).map((r) => r.url), degraded: m.degraded_stages || [], candidates: ((m.debug || {}).candidates || []).map((c) => ({ url: c.url, status: c.status, stage: c.stage, why: c.why })) }));
+console.log("SIM_RESULT " + JSON.stringify({ status: res.status, urls: (j.results || []).map((r) => r.url), attempted: m.providers_attempted || [], degraded: m.degraded_stages || [], candidates: ((m.debug || {}).candidates || []).map((c) => ({ url: c.url, status: c.status, stage: c.stage, why: c.why })) }));
 process.exit(0);

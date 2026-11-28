@@ -2347,6 +2347,66 @@ console.log("\n=== V17: DİLƏ GÖRƏ AXTARIŞ, QISA SÖZ TƏRCÜMƏSİ, TYPO/KA
       assert("v131: inteqrasiya — trace: CBC 'stale_for_recency_query' mərhələsində, səbəbi ilə atılıb", cbc && cbc.status === "dropped" && cbc.stage === "stale_for_recency_query" && /365 days/.test(cbc.why || ""), JSON.stringify(cbc));
     }
   }
+
+  // === v132: tərcümə ümumi büdcə daxilində (paralel), kiril prefiks uyğunluğu, google-news söndürülüb, ria.ru alt məlumatı ===
+  {
+    const { firstTruthy, translateText } = await import("../lib/translate.js");
+    assert("v132: firstTruthy — ilk truthy qalibdir", (await firstTruthy([new Promise((r) => setTimeout(() => r("slow"), 80)), Promise.resolve("fast")])) === "fast");
+    assert("v132: firstTruthy — null/xəta atlanır, sonrakı truthy qalib", (await firstTruthy([Promise.resolve(null), Promise.reject(new Error("x")), new Promise((r) => setTimeout(() => r("ok"), 30))])) === "ok");
+    assert("v132: firstTruthy — hamısı uğursuzdursa null", (await firstTruthy([Promise.resolve(null), Promise.reject(new Error("x"))])) === null && (await firstTruthy([])) === null);
+
+    const realFetch = globalThis.fetch;
+    try {
+      const hang = (init) => new Promise((_, rej) => init.signal.addEventListener("abort", () => rej(init.signal.reason || new Error("aborted"))));
+      // a) bütün tərcümə xidmətləri asılır → ÜMUMİ vaxt büdcəni (700ms) çox aşmır (əvvəl 700 + 400 + 700 = ~1800ms)
+      globalThis.fetch = async (url, init) => { if (/translate\.google\.com|clients5\.google\.com|mymemory/.test(String(url))) return hang(init); throw new Error("offline"); };
+      const t0 = Date.now();
+      const r1 = await translateText("Совершенно новая фраза номер один для проверки", "en", "ru", 700);
+      const el1 = Date.now() - t0;
+      assert("v132: bütün xidmətlər asılanda tərcümə null qaytarır", r1 === null);
+      assert("v132: ümumi tərcümə vaxtı büdcə daxilindədir (<1300ms; əvvəl ~1800ms)", el1 < 1300, `${el1}ms`);
+
+      // b) gtx asılır, clients5 sürətlidir → gtx-in timeout-unu GÖZLƏMİR
+      globalThis.fetch = async (url, init) => {
+        if (/translate\.google\.com/.test(String(url))) return hang(init);
+        if (/clients5\.google\.com/.test(String(url))) return new Response(JSON.stringify([["Brand new second phrase for testing", "ru"]]), { status: 200 });
+        throw new Error("offline");
+      };
+      const t1 = Date.now();
+      const r2 = await translateText("Совершенно новая фраза номер два для проверки", "en", "ru", 700);
+      const el2 = Date.now() - t1;
+      assert("v132: clients5 uğurlu olanda gtx-i gözləmir (<250ms)", r2 && /second phrase/.test(r2) && el2 < 250, `${r2} ${el2}ms`);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+
+    // kiril prefiks uyğunluğu: "росс" ↔ "российск"
+    const nowIso = new Date().toISOString();
+    const qC = "последние новости России", tC = tokenize(qC);
+    const exM = {};
+    const sM = scoreResult({ title: "Российские войска атаковали Киев беспилотниками. Мэр города предупредил", url: "https://meduza.io/news/2026/11/28/rossiyskie-voyska-atakovali-kiev-bespilotnikami-mer-goroda", snippet: "Российские войска атаковали Киев беспилотниками, сообщили власти города", content: "", source: "ru-news", published_at: nowIso }, tC, "ru", qC, exM);
+    assert("v132: 'Российские…' başlığı 'росс' termininə uyğun gəlir (əvvəl no_query_term_hit)", sM > 0 && exM.zero === undefined, JSON.stringify([sM, exM]));
+    const exN = {};
+    const sN = scoreResult({ title: "Погода в Санкт-Петербурге на выходные", url: "https://example.org/pogoda/spb-vykhodnye", snippet: "Дожди и ветер в северной столице", content: "", source: "ru-news", published_at: nowIso }, tC, "ru", qC, exN);
+    assert("v132: əlaqəsiz kiril başlığı hələ də 0 alır (artıq uyğunluq YOX)", sN === 0 && exN.zero === "no_query_term_hit", JSON.stringify([sN, exN]));
+    const sI = scoreResult({ title: "Встреча с Россией состоялась в Москве на этой неделе", url: "https://example.org/news/vstrecha-s-rossiey-v-moskve", snippet: "Встреча с Россией состоялась", content: "", source: "ru-news", published_at: nowIso }, tC, "ru", qC);
+    assert("v132: 'Россией' (başqa şəkilçi) də uyğun gəlir", sI > 0, String(sI));
+    assert("v132: latın qaydası dəyişməyib (4 hərfli köklər prefiks uyğunlaşdırmır)", scoreResult({ title: "Gəncə şəhərində yeni park", url: "https://example.az/gence/yeni-park-acildi", snippet: "Gəncə şəhərində park", content: "", source: "yahoo" }, tokenize("gənclər"), "az", "gənclər") === 0);
+
+    // google-news defolt söndürülüb
+    const { GOOGLE_NEWS_ENABLED } = await import("../lib/search.js");
+    assert("v132: GOOGLE_NEWS_ENABLED defolt false", GOOGLE_NEWS_ENABLED === false);
+    const { execFileSync: exec2 } = await import("node:child_process");
+    const simOut2 = exec2(process.execPath, ["tests/sim-stale.mjs"], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", timeout: 60000, stdio: ["ignore", "pipe", "ignore"] });
+    const sim2 = JSON.parse(simOut2.split("\n").find((l) => l.startsWith("SIM_RESULT ")).slice("SIM_RESULT ".length));
+    assert("v132: inteqrasiya — google-news çağırılmır, ru-news və bing-news çağırılır", !sim2.attempted.includes("google-news") && sim2.attempted.includes("ru-news") && sim2.attempted.includes("bing-news"), JSON.stringify(sim2.attempted));
+
+    // ria.ru hüquqi alt məlumat
+    const footer = "Версия 2023.1 Beta© 2026 МИА «Россия сегодня»Вакансии\nСетевое издание РИА Новости зарегистрировано в Федеральной службе по надзору в сфере связи, информационных технологий и массовых коммуникаций (Роскомнадзор) 08 апреля 2014 года.\nГлавный редактор: Гаврилова А.В.\nАдрес электронной почты Редакции:\ninternet-group@ria.ru\nПо вопросам размещения пресс-релизов и рекламы воспользуйтесь формой обратной связи\nТелефон Редакции: 7 (495) 645-6601Чтобы связаться с редакцией или сообщить обо всех замеченных ошибках, воспользуйтесь\nформой обратной связи.";
+    assert("v132: ria.ru hüquqi alt məlumatı tamamilə silinir", cleanContent(footer) === "", JSON.stringify(cleanContent(footer)));
+    const realLines = cleanContent("Главный редактор издания заявил, что тираж вырос на 12 процентов в этом году.\nКомпания зарегистрирована в Москве и выпускает газету с 1998 года.");
+    assert("v132: 'Главный редактор издания заявил…' real xəbər cümləsi qalır", /тираж вырос на 12 процентов/.test(realLines) && /выпускает газету/.test(realLines), JSON.stringify(realLines));
+  }
 }
 
 console.log(`\nUNIT NƏTİCƏ: ${pass} keçdi, ${fail} uğursuz`);
